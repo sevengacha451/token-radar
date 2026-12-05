@@ -318,9 +318,13 @@ export function tokenOdds(
   const score = Math.round(clamp(categoryPts + scalePts + growthPts + agePts, 0, 100));
   const band = score >= 65 ? 'Strong' : score >= 40 ? 'Possible' : 'Long shot';
   const sharePct = Math.round(share * 100);
+  // Scale, stated as this protocol's actual TVL rank among pre-token protocols,
+  // never as "top of the set" for every row: the old sentence said that for all rows.
+  const preToken = snapshot.protocols.filter(isPreToken);
+  const tvlRank = 1 + preToken.filter((q) => q.tvl_usd > p.tvl_usd).length;
   const drivers =
     `Category ${p.category ?? 'Uncategorized'} has ${sharePct}% of its TVL in protocols that already trade a token; ` +
-    `TVL $${Math.round(p.tvl_usd / 1_000_000)}M puts it in the top of the pre-token set; ` +
+    `TVL $${Math.round(p.tvl_usd / 1_000_000)}M ranks #${tvlRank} of ${preToken.length} pre-token protocols by TVL; ` +
     (p.change_7d === null
       ? 'no seven-day growth reported; '
       : `seven-day TVL ${p.change_7d >= 0 ? '+' : ''}${p.change_7d.toFixed(1)}%; `) +
@@ -374,9 +378,27 @@ export function stepText(step: FarmStep): string {
   return s;
 }
 
+/** The weekly qualifying action, specific to the protocol's category, not a generic list. */
+function weeklyActionFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'repay a small borrow, top up collateral, or open one new supply position';
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return 'make one small swap or rebalance in its main pool';
+  if (c.includes('bridge')) return 'bridge a small amount to another chain it supports and use it there';
+  if (c.includes('staking') || c.includes('restak')) return 'stake or restake a small amount through its staking flow';
+  if (c.includes('perpetual') || c.includes('derivative')) return 'open and close one small hedged position';
+  if (c.includes('prediction')) return 'place one small market position';
+  if (c.includes('curator') || c.includes('allocator')) return 'deposit a small amount into a different vault it runs';
+  if (c.includes('stable')) return 'mint, redeem, or move a small amount of its stable asset';
+  if (c.includes('rwa')) return 'mint or transfer a small amount of its yield asset';
+  if (c.includes('insurance')) return 'check the cover terms and renew or adjust one policy';
+  return 'make one small deposit, swap, or vote in its app';
+}
+
 /**
  * A protocol's farm plan: six steps, each an action with a cost and a time. The plan is derived
  * from the protocol's own record (category, chains, TVL, age), never from a hand-written list.
+ * Only the safety steps are shared in shape; the weekly action, the claim check and the log
+ * name this protocol and its chain, so two rows' plans are not word-for-word identical.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -385,7 +407,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const action = actionFor(p, capital, chain);
   return [
     {
-      text: `Open a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline, never in a screenshot or a chat.`,
+      text: `Open a fresh wallet on ${chain} that holds only the funds you plan to farm on ${p.name}, and keep its seed phrase offline, never in a screenshot or a chat.`,
       cost: 'under $3 of gas for the first transaction',
       time: '5 minutes',
     },
@@ -395,7 +417,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes to set up',
     },
     {
-      text: `Do one qualifying action each week, such as a deposit, a borrow, a swap or a vote, so the wallet reads as active rather than a single deposit.`,
+      text: `Do one qualifying action each week on ${p.name} — ${weeklyActionFor(p)} — so the wallet reads as active rather than a single deposit.`,
       cost: 'about $2 of gas a week',
       time: '10 minutes a week',
     },
@@ -405,12 +427,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page from the link it publishes and claim only there; never pay a fee to claim.`,
+      text: `Before you withdraw, open ${p.name}'s own points or rewards page on ${chain} from the link it publishes and claim only there; never pay a fee to claim.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },
     {
-      text: `Write the wallet, the dates and every transaction hash in a farm log so you can repeat the position, prove the activity, or unwind it.`,
+      text: `Write the wallet, the dates and every transaction hash for ${p.name} on ${chain} in a farm log so you can repeat the position, prove the activity, or unwind it.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
