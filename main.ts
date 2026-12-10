@@ -1,7 +1,7 @@
 // Token Radar's entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the peer-fitted model in lib/model.ts, writes the ranked board to
+// pre-token protocol with the fitted Huber size-curve model in lib/model.ts, writes the ranked board to
 // /output/board.json, and writes the dashboard's data beside the page as /output/data.js. It
 // copies this repository's dashboard/ and screenshots/ to /output, then writes /output/dossier.json
 // with the vendored make.fun library, so the judge reads exactly what the page shows.
@@ -88,8 +88,14 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 const farm = board.filter((r) => r.farm_verdict === 'Farm').length;
 const watch = board.filter((r) => r.farm_verdict === 'Watch').length;
+const v = radar.validation;
+/** A validation number that did not compute (too few peers to fit) prints as n/a, never ×NaN. */
+const miss = (x: number): string => (Number.isFinite(x) ? `×${x}` : 'n/a');
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
     `token radar: verdicts ${farm} Farm, ${watch} Watch, ${board.length - farm - watch} Low priority\n` +
+    `token radar: validation curve (${v.curve.features}) held-out miss ${miss(v.curve.curve_miss)} vs starter ${miss(v.curve.starter_miss)}, placebo ${miss(v.curve.placebo_miss)}, walk-forward ${miss(v.curve.walkforward_curve_miss)} vs starter ${miss(v.curve.walkforward_starter_miss)} (cutoff ${v.curve.walkforward_cutoff}, ${v.curve.walkforward_train} train / ${v.curve.walkforward_test} test)\n` +
+    `token radar: validation odds (${v.odds.features}) AUC ${v.odds.auc_fitted} vs hand ${v.odds.auc_hand}, Brier ${v.odds.brier_fitted} vs hand ${v.odds.brier_hand}, placebo ${v.odds.placebo_auc}\n` +
+    `token radar: ledger ${radar.ledger.total} total, ${radar.ledger.ranked} ranked (${radar.ledger.watchlist} watchlist, ${radar.ledger.below_floor} below floor, ${radar.ledger.above_floor} above floor), ${radar.ledger.excluded_pre_token.total} pre-token excluded, ${radar.ledger.live_token} live set aside\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );

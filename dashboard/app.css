@@ -55,6 +55,21 @@ button, input, select { font: inherit; color: inherit; }
 .method p { margin: 0; color: var(--muted); font-size: 14px; }
 .method code { color: var(--text); background: var(--ink2); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
 
+/* validation + integrity */
+.valid { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 22px; }
+.valid h2 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--cyan); }
+.valid p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+.valid p:last-child { margin-bottom: 0; }
+.valid table { min-width: 0; width: auto; margin-bottom: 10px; }
+.valid th, .valid td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); }
+.valid thead th { background: none; position: static; }
+.valid tbody tr { cursor: default; }
+.valid tbody tr:hover { background: none; }
+.integrity { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 22px; }
+.integrity h2 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--amber); }
+.integrity ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+.integrity li { margin-bottom: 4px; }
+
 /* tabs + controls */
 .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
 .tab { border: 1px solid var(--line); background: var(--ink2); border-radius: 999px; padding: 8px 16px; cursor: pointer; font-weight: 700; color: var(--muted); }

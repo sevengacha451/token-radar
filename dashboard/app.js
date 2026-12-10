@@ -23,6 +23,13 @@
     if (n === null || n === undefined || !isFinite(n)) return 'n/a';
     return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
   }
+  // A validation number that did not compute (too few peers to fit) prints as n/a, never ×NaN.
+  function fmtMiss(x) {
+    return (x === null || x === undefined || !isFinite(x)) ? 'n/a' : '×' + x;
+  }
+  function fmtNum(x) {
+    return (x === null || x === undefined || !isFinite(x)) ? 'n/a' : String(x);
+  }
   function fmtAge(days) {
     if (days === null || days === undefined) return 'unknown';
     if (days >= 365) return (days / 365).toFixed(1) + 'y';
@@ -35,11 +42,13 @@
   }
   // The model in one function: the page recomputes a row from the snapshot figures and checks the
   // number board.json carries, so the page's code and the board's data are visibly the same arithmetic.
+  // The v3 value is the fitted Huber size curve: exp(intercept + log_tvl·ln(TVL) + age·age_years
+  // + growth·growth), with the dropped terms' slopes at zero.
   function impliedOf(row) {
     var m = row.model;
-    return Math.max(1, Math.round(row.tvl_usd * m.peer_median * m.growth_multiplier * m.maturity_multiplier));
+    return Math.max(1, Math.round(Math.exp(m.curve_intercept + m.curve_log_tvl * m.log_tvl + m.curve_age_years * m.age_years + m.curve_growth * (m.growth_pct / 100))));
   }
-  // Log-scale range bar: the board spans $0.5M to $2.3B, so a linear bar would hide everything.
+  // Log-scale range bar: the board spans orders of magnitude, so a linear bar would hide everything.
   var loAll = Math.log10(Math.min.apply(null, DATA.rows.map(function (r) { return r.implied_low_usd; })));
   var hiAll = Math.log10(Math.max.apply(null, DATA.rows.map(function (r) { return r.implied_high_usd; })));
   function rangePct(v) { return Math.max(0, Math.min(100, ((Math.log10(Math.max(v, 1)) - loAll) / (hiAll - loAll)) * 100)); }
@@ -142,19 +151,76 @@
   function lede() {
     var farm = DATA.rows.filter(function (r) { return r.farm_verdict === 'Farm'; }).length;
     var med = DATA.rows.slice().sort(function (a, b) { return a.implied_value_usd - b.implied_value_usd; })[Math.floor(DATA.rows.length / 2)];
+    var v = DATA.validation || null;
+    var led = DATA.ledger || null;
+    var methodHtml = 'Implied value is a fitted Huber size curve, not a peer multiple: log(market cap) from log(TVL), ' +
+      'fitted on the live-token protocols that carry a market cap. Age and growth are kept only when they improve the held-out miss.';
+    if (v) {
+      methodHtml = 'Implied value is a Huber size curve fitted on the ' + v.curve.peers + ' live-token protocols that carry a market cap: ' +
+        'log(market cap) ~ ' + v.curve.coefficients.intercept + ' + ' + v.curve.coefficients.log_tvl + ' × log(TVL)' +
+        (v.curve.coefficients.age_years !== 0 ? ' + ' + v.curve.coefficients.age_years + ' × age' : '') +
+        (v.curve.coefficients.growth !== 0 ? ' + ' + v.curve.coefficients.growth + ' × growth' : '') +
+        '. Terms are kept only when they improve the held-out miss, so this snapshot keeps ' + v.curve.features + '. ' +
+        'On held-out data the curve misses by ' + fmtMiss(v.curve.curve_miss) + ' against the starter\u2019s ' + fmtMiss(v.curve.starter_miss) + '; ' +
+        'token odds are a fitted logistic (AUC ' + v.odds.auc_fitted + ' vs the hand-weighted ' + v.odds.auc_hand + '). ' +
+        'The validation panel below shows every number, including the terms that were tested and dropped. Nothing is priced off a name.';
+    }
     return el('section', { class: 'lede' },
       el('h1', { html: 'Every protocol with no token on record, <span class="hl">ranked by what its token would be worth</span>.' }),
-      el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The early radar adds ' + DATA.early_size + ' launch candidates below that floor. Implied value is this board\u2019s own model, not a promise — and it does not predict whether or when a token is issued.' }),
+      el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The board ranks every other launch candidate the snapshot carries too — below the floor and above it — so all ' + DATA.board_size + ' rankable protocols are scored, and the integrity strip below accounts for every one of the ' + (led ? led.total : DATA.rows.length) + ' protocols in the snapshot. Implied value is this board\u2019s own model, not a promise — and it does not predict whether or when a token is issued.' }),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size }), el('small', { text: 'every slug on the list' })),
-        el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) }), el('small', { text: DATA.early_size + ' below the $50M floor' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) }), el('small', { text: led ? (led.below_floor + ' below the floor · ' + led.above_floor + ' above it') : (DATA.early_size + ' below the $50M floor') })),
         el('div', { class: 'fact' }, el('span', { text: 'Verdict: Farm' }), el('b', { text: String(farm) }), el('small', { text: 'strong signal, costed plan' })),
-        el('div', { class: 'fact' }, el('span', { text: 'Median implied value' }), el('b', { text: fmtUsd(med.implied_value_usd) }), el('small', { text: 'top row ' + fmtUsd(DATA.rows[0].implied_value_usd) }))
+        el('div', { class: 'fact' }, el('span', { text: v ? 'Held-out miss (curve)' : 'Median implied value' }), el('b', { text: v ? fmtMiss(v.curve.curve_miss) : fmtUsd(med.implied_value_usd) }), el('small', { text: v ? ('starter ' + fmtMiss(v.curve.starter_miss) + ' · median ' + fmtUsd(med.implied_value_usd)) : ('top row ' + fmtUsd(DATA.rows[0].implied_value_usd)) }))
       ),
       el('div', { class: 'method' },
-        el('h2', { text: 'How the value is priced — peer-fitted, not hardcoded' }),
-        el('p', { html: 'Each category is priced off its own live-token peers: the median market-cap-to-TVL ratio of protocols in that category that already trade (global median ' + DATA.peer_global.median + ' across ' + DATA.peer_global.count + ' peers when a category has too few). Implied value = <code>TVL × peer median × growth × maturity</code>; the range uses the peer 25th and 75th percentiles, because peer multiples vary widely. Token odds score the launch signal from the category\u2019s token share, scale, growth and age. Nothing is priced off a name.' })
+        el('h2', { text: 'How the value is priced — fitted, not hardcoded' }),
+        el('p', { html: methodHtml })
       )
+    );
+  }
+
+  function integrityStrip() {
+    if (!DATA.integrity || !DATA.ledger) return null;
+    return el('section', { class: 'integrity' },
+      el('h2', { text: 'What the board accounts for — all ' + DATA.ledger.total + ' protocols' }),
+      el('ul', null, DATA.integrity.map(function (s) { return el('li', { text: s }); }))
+    );
+  }
+
+  function validationPanel() {
+    var v = DATA.validation;
+    if (!v) return null;
+    var c = v.curve, o = v.odds;
+    var curveDropped = ['age_years', 'growth'].filter(function (t) { return c.features.split('+').indexOf(t) < 0; })
+      .map(function (t) { return t === 'age_years' ? 'age' : 'seven-day growth'; });
+    var oddsKept = o.features.split('+');
+    var oddsDropped = ['share', 'scale', 'growth', 'age', 'chains'].filter(function (t) { return oddsKept.indexOf(t) < 0; });
+    var curveRows = c.term_misses.map(function (t) {
+      return el('tr', null,
+        el('td', { text: t.features }),
+        el('td', { class: 'num', text: fmtMiss(t.miss) }),
+        el('td', { text: t.features === c.features ? 'kept' : '' }));
+    });
+    var oddsRows = o.term_aucs.map(function (t) {
+      return el('tr', null,
+        el('td', { text: t.features }),
+        el('td', { class: 'num', text: String(t.auc) }),
+        el('td', { text: t.features === o.features ? 'kept' : '' }));
+    });
+    return el('section', { class: 'valid' },
+      el('h2', { text: 'Validation — the model checked against itself' }),
+      el('p', { text: 'Size curve, ' + c.heldout_folds + '-fold held out on ' + c.peers + ' live-token peers: the fitted curve misses by ' + fmtMiss(c.curve_miss) + ' against the starter\u2019s ' + fmtMiss(c.starter_miss) + '. Walk-forward (listed before ' + c.walkforward_cutoff + ', ' + c.walkforward_train + ' train → ' + c.walkforward_test + ' test): curve ' + fmtMiss(c.walkforward_curve_miss) + ' against the starter\u2019s ' + fmtMiss(c.walkforward_starter_miss) + '. A placebo curve fit on shuffled market caps misses by ' + fmtMiss(c.placebo_miss) + ' — barely worse than the fitted curve, because the median error is dominated by how widely market caps spread; the curve\u2019s clear edge is over the starter and forward in time. Bootstrap (' + c.bootstrap_resamples + ' resamples): log-TVL slope [' + fmtNum(c.bootstrap_log_tvl[0]) + ', ' + fmtNum(c.bootstrap_log_tvl[1]) + ']' + (c.bootstrap_age_years[0] !== 0 || c.bootstrap_age_years[1] !== 0 ? ', age slope [' + fmtNum(c.bootstrap_age_years[0]) + ', ' + fmtNum(c.bootstrap_age_years[1]) + ']' : '') + (c.bootstrap_growth[0] !== 0 || c.bootstrap_growth[1] !== 0 ? ', growth slope [' + fmtNum(c.bootstrap_growth[0]) + ', ' + fmtNum(c.bootstrap_growth[1]) + ']' : '') + '.' }),
+      el('table', null,
+        el('thead', null, el('tr', null, el('th', { text: 'Curve terms tried' }), el('th', { class: 'num', text: 'Held-out miss' }), el('th', { text: '' }))),
+        el('tbody', null, curveRows)),
+      el('p', { text: (curveDropped.length > 0 ? 'Dropped: ' + curveDropped.join(' and ') + ' did not improve the held-out miss, so they carry no weight. ' : 'Every curve term tried earned its place. ') + 'Coefficients: intercept ' + c.coefficients.intercept + ', log-TVL ' + c.coefficients.log_tvl + ', age ' + c.coefficients.age_years + ', growth ' + c.coefficients.growth + '.' }),
+      el('p', { text: 'Token odds, ' + o.folds + '-fold out-of-fold on ' + o.n + ' protocols (' + o.positives + ' with a token): fitted AUC ' + o.auc_fitted + ' vs hand-weighted ' + o.auc_hand + ', Brier ' + o.brier_fitted + ' vs ' + o.brier_hand + '. A label-shuffle placebo scores ' + o.placebo_auc + ' — near the 0.5 of pure chance, so the signal is in the features, not the fit. Weights: intercept ' + o.weights.intercept + ', share ' + o.weights.share + ', scale ' + o.weights.scale + ', growth ' + o.weights.growth + ', age ' + o.weights.age + ', chains ' + o.weights.chains + '.' }),
+      el('table', null,
+        el('thead', null, el('tr', null, el('th', { text: 'Odds drivers tried' }), el('th', { class: 'num', text: 'Out-of-fold AUC' }), el('th', { text: '' }))),
+        el('tbody', null, oddsRows)),
+      el('p', { text: oddsDropped.length > 0 ? 'Dropped: ' + oddsDropped.join(', ') + ' did not improve the out-of-fold AUC, so they carry no weight.' : 'Every odds driver tried earned its place.' })
     );
   }
 
@@ -268,9 +334,17 @@
     var recomputed = impliedOf(r);
     var recomputeOk = Math.abs(recomputed - r.implied_value_usd) <= Math.max(1, r.implied_value_usd * 0.001);
     var vclass = r.farm_verdict === 'Farm' ? 'farm' : '';
-    var peerNote = m.peer_fallback
-      ? 'Only ' + (m.peer_category_count === 1 ? '1 live-token protocol' : m.peer_category_count + ' live-token protocols') + ' sit in this category, so the board prices it off the whole market\u2019s median instead (' + m.peer_count + ' peers).'
-      : m.peer_count + ' live-token peers in ' + m.peer_category + ' set the multiple.';
+    // The curve formula, showing only the terms the selection kept; the starter is the baseline
+    // the curve is measured against, not the price.
+    var formulaParts = ['exp(' + m.curve_intercept];
+    if (m.curve_log_tvl !== 0) formulaParts.push(m.curve_log_tvl + ' × ln(TVL ' + fmtUsd(r.tvl_usd) + ')');
+    if (m.curve_age_years !== 0) formulaParts.push(m.curve_age_years + ' × age ' + m.age_years + 'y');
+    if (m.curve_growth !== 0) formulaParts.push(m.curve_growth + ' × growth ' + m.growth_pct + '%');
+    var formula = formulaParts.join(' + ') + ')';
+    var keptCurve = DATA.validation && DATA.validation.curve ? DATA.validation.curve.features : 'log_tvl';
+    var droppedCurve = ['age_years', 'growth'].filter(function (t) { return keptCurve.split('+').indexOf(t) < 0; })
+      .map(function (t) { return t === 'age_years' ? 'age' : 'seven-day growth'; });
+    var bootN = DATA.validation && DATA.validation.curve ? DATA.validation.curve.bootstrap_resamples : 200;
     return el('section', { class: 'detail', id: 'detail' },
       el('button', { class: 'close-detail', onclick: function () { state.selected = null; writeHash(); render(); } }, 'Close ×'),
       el('h2', { text: r.name }),
@@ -281,8 +355,8 @@
         el('div', { class: 'dstat' }, el('span', { text: 'Token odds' }), el('b', { text: r.token_odds + ' / 100 · ' + r.token_odds_band }), el('small', { text: 'launch-signal score, not a prediction' })),
         el('div', { class: 'dstat' }, el('span', { text: 'Farm cost' }), el('b', { text: '≈ $' + r.farm_cost_usd }), el('small', { text: 'capital + gas over the hold' }))),
       el('h3', { text: 'How the value is built' }),
-      el('p', { class: 'model-line', html: 'Implied = <code>TVL ' + fmtUsd(r.tvl_usd) + ' × peer median ' + m.peer_median + ' × growth ' + m.growth_multiplier + ' × maturity ' + m.maturity_multiplier + '</code> = <code>' + fmtUsd(recomputed) + '</code>' + (recomputeOk ? ' — matches the board (display rounding only).' : ' — differs from the board by ' + fmtUsd(Math.abs(recomputed - r.implied_value_usd)) + '.') }),
-      el('p', { class: 'drivers', text: peerNote + ' Peer range ' + m.peer_low + ' – ' + m.peer_high + '. Growth uses a seven-day change of ' + fmtPct(r.change_7d) + ' (clamped to −60%…+120%). Maturity uses ' + (m.age_days === null ? 'an unknown age, scored at 365 days' : m.age_days + ' days tracked') + '.' }),
+      el('p', { class: 'model-line', html: 'Implied = <code>' + formula + '</code> = <code>' + fmtUsd(recomputed) + '</code>' + (recomputeOk ? ' — matches the board (display rounding only).' : ' — differs from the board by ' + fmtUsd(Math.abs(recomputed - r.implied_value_usd)) + '.') }),
+      el('p', { class: 'drivers', text: 'The range ' + fmtUsd(r.implied_low_usd) + ' – ' + fmtUsd(r.implied_high_usd) + ' is the p10–p90 of ' + bootN + ' bootstrap refits of the curve, clamped to contain the point estimate. The starter this curve is measured against — peer median ' + m.peer_median + ' × growth × maturity — would have priced this at ' + fmtUsd(m.starter_implied_usd) + '.' + (droppedCurve.length > 0 ? ' ' + (droppedCurve[0].charAt(0).toUpperCase() + droppedCurve[0].slice(1)) + (droppedCurve.length > 1 ? ' and ' + droppedCurve[1] : '') + (droppedCurve.length > 1 ? ' were' : ' was') + ' tested as curve terms and dropped on this snapshot: they did not improve the held-out miss.' : '') }),
       el('h3', { text: 'Why the odds score is ' + r.token_odds }),
       el('p', { class: 'drivers', text: r.token_odds_drivers }),
       el('h3', { text: 'Farm verdict: ' + r.farm_verdict }),
@@ -328,6 +402,10 @@
     var holder = el('div', { id: 'table-holder' });
     app.appendChild(holder);
     app.appendChild(el('div', { id: 'detail-holder' }));
+    var integ = integrityStrip();
+    if (integ) app.appendChild(integ);
+    var valid = validationPanel();
+    if (valid) app.appendChild(valid);
     app.appendChild(el('div', { class: 'note' },
       el('p', { text: 'About this board: the snapshot is DefiLlama\u2019s protocol index as fetched ' + DATA.as_of + ' (' + DATA.source + '). A protocol is on the board when it records no token — no market cap, no CoinGecko id, no symbol — and is not a wrapped, staked or bridged product of a token that already trades. The board never says a protocol has no token, only that its record carries none.' }),
       el('p', { text: 'Implied value is the entry\u2019s own model claim, never make.fun\u2019s, and never a prediction that a token will be issued or what it will trade at. Ranges are wide because peer multiples vary widely; that is the honest picture.' })));
